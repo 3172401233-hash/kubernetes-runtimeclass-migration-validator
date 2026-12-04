@@ -1,0 +1,254 @@
+{
+  "target_runtime_class": "kata-qemu",
+  "options": {
+    "fallback_runtime_class": "runc",
+    "min_fatal_signals": 1,
+    "include_upgrade_projection": true
+  },
+  "runtime_classes": [
+    {
+      "name": "runc",
+      "handler": "runc",
+      "runtime_kind": "runc",
+      "description": "默认 runc 运行时，无虚拟机边界",
+      "required_features": [],
+      "capabilities": ["block_volume", "shared_fs", "host_path"],
+      "default_volume_supported": true,
+      "fallback_runtime_class": "runc"
+    },
+    {
+      "name": "kata-qemu",
+      "handler": "kata-qemu",
+      "runtime_kind": "kata",
+      "description": "Kata Containers QEMU handler，通过 virtio-fs 共享文件、virtio-block 挂载块设备",
+      "required_features": [
+        "cpu.vmx",
+        "kernel.kvm",
+        "device.kvm",
+        "runtime.kata-qemu"
+      ],
+      "capabilities": ["kvm", "block_volume", "shared_fs", "host_path"],
+      "default_volume_supported": true,
+      "fallback_runtime_class": "runc",
+      "volume_rules": {
+        "hostPath": {
+          "supported": true,
+          "requires_capabilities": ["shared_fs"],
+          "reason": "hostPath 需要 virtio-fs 共享进 Kata 虚拟机"
+        },
+        "flexVolume": {
+          "supported": false,
+          "reason": "FlexVolume 已废弃，kata-qemu handler 不支持，请迁移到 CSI"
+        },
+        "awsElasticBlockStore": {
+          "supported": false,
+          "reason": "in-tree EBS 插件与 Kata 不兼容，请迁移到 aws-ebs-csi"
+        }
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "name": "node-kata-1",
+      "upgrade_state": "ready",
+      "unschedulable": false,
+      "features": ["cpu.vmx", "kernel.kvm", "device.kvm", "runtime.kata-qemu", "runtime.virtiofsd"],
+      "handlers": ["runc", "kata-qemu"],
+      "labels": {"zone": "a", "pool": "kata-ready", "disktype": "ssd"},
+      "taints": []
+    },
+    {
+      "name": "node-kata-2",
+      "upgrade_state": "ready",
+      "unschedulable": false,
+      "features": ["cpu.vmx", "kernel.kvm", "device.kvm", "runtime.kata-qemu"],
+      "handlers": ["runc", "kata-qemu"],
+      "labels": {"zone": "b", "pool": "kata-ready", "disktype": "ssd"},
+      "taints": []
+    },
+    {
+      "name": "node-partial-3",
+      "upgrade_state": "partial",
+      "unschedulable": false,
+      "features": ["cpu.vmx", "kernel.kvm", "device.kvm"],
+      "handlers": ["runc"],
+      "labels": {"zone": "a", "pool": "rolling-a", "disktype": "ssd"},
+      "taints": []
+    },
+    {
+      "name": "node-runc-4",
+      "upgrade_state": "runc_only",
+      "unschedulable": false,
+      "features": [],
+      "handlers": ["runc"],
+      "labels": {"zone": "b", "pool": "runc-only", "disktype": "hdd"},
+      "taints": []
+    },
+    {
+      "name": "node-upgrading-5",
+      "upgrade_state": "upgrading",
+      "unschedulable": true,
+      "features": ["cpu.vmx", "kernel.kvm", "device.kvm", "runtime.kata-qemu"],
+      "handlers": ["runc", "kata-qemu"],
+      "labels": {"zone": "a", "pool": "rolling-a", "disktype": "ssd"},
+      "taints": []
+    },
+    {
+      "name": "node-dedicated-6",
+      "upgrade_state": "ready",
+      "unschedulable": false,
+      "features": ["cpu.vmx", "kernel.kvm", "device.kvm", "runtime.kata-qemu"],
+      "handlers": ["runc", "kata-qemu"],
+      "labels": {"zone": "c", "pool": "kata-ready", "workload": "kata-only"},
+      "taints": [
+        {"key": "dedicated", "value": "kata", "effect": "NoSchedule"}
+      ]
+    }
+  ],
+  "volumes": [
+    {
+      "name": "data-pvc",
+      "type": "csi",
+      "volume_mode": "Filesystem",
+      "driver": "csi.example.com"
+    },
+    {
+      "name": "block-pvc",
+      "type": "csi",
+      "volume_mode": "Block",
+      "driver": "csi-block.example.com"
+    }
+  ],
+  "pods": [
+    {
+      "name": "web-kata-ok",
+      "namespace": "default",
+      "runtime_class": "kata-qemu",
+      "phase": "Running",
+      "critical": true,
+      "priority": 100,
+      "node_selector": {},
+      "tolerations": [],
+      "volumes": [
+        {"name": "app-config", "type": "configMap"},
+        {"name": "data", "type": "persistentVolumeClaim", "volume_ref": "data-pvc"}
+      ]
+    },
+    {
+      "name": "web-misplaced",
+      "namespace": "default",
+      "runtime_class": "kata-qemu",
+      "phase": "Pending",
+      "critical": true,
+      "priority": 90,
+      "volumes": [
+        {"name": "tmp", "type": "emptyDir"},
+        {"name": "cfg", "type": "configMap"}
+      ]
+    },
+    {
+      "name": "cache-rollback",
+      "namespace": "default",
+      "runtime_class": "kata-qemu",
+      "phase": "Running",
+      "critical": true,
+      "priority": 80,
+      "volumes": [
+        {"name": "cache", "type": "emptyDir"}
+      ]
+    },
+    {
+      "name": "flex-stuck",
+      "namespace": "default",
+      "runtime_class": "kata-qemu",
+      "phase": "Pending",
+      "critical": false,
+      "priority": 20,
+      "volumes": [
+        {"name": "plugin-volume", "type": "flexVolume"}
+      ]
+    },
+    {
+      "name": "legacy-api",
+      "namespace": "default",
+      "runtime_class": "runc",
+      "phase": "Running",
+      "critical": false,
+      "priority": 10,
+      "volumes": [
+        {"name": "host-logs", "type": "hostPath"},
+        {"name": "app-config", "type": "configMap"}
+      ]
+    },
+    {
+      "name": "block-db",
+      "namespace": "default",
+      "runtime_class": "runc",
+      "phase": "Running",
+      "critical": true,
+      "priority": 50,
+      "volumes": [
+        {"name": "block-data", "type": "persistentVolumeClaim", "volume_ref": "block-pvc"}
+      ]
+    },
+    {
+      "name": "rolling-job",
+      "namespace": "default",
+      "runtime_class": "runc",
+      "phase": "Pending",
+      "critical": false,
+      "priority": 5,
+      "node_selector": {"pool": "rolling-a"},
+      "volumes": [
+        {"name": "work", "type": "emptyDir"}
+      ]
+    },
+    {
+      "name": "gpu-taint",
+      "namespace": "default",
+      "runtime_class": "kata-qemu",
+      "phase": "Running",
+      "critical": false,
+      "priority": 30,
+      "node_selector": {"workload": "kata-only"},
+      "tolerations": [
+        {"key": "dedicated", "operator": "Equal", "value": "kata", "effect": "NoSchedule"}
+      ],
+      "volumes": [
+        {"name": "model-config", "type": "configMap"}
+      ]
+    },
+    {
+      "name": "old-ebs",
+      "namespace": "default",
+      "runtime_class": "runc",
+      "phase": "Running",
+      "critical": false,
+      "priority": 0,
+      "volumes": [
+        {"name": "ebs-disk", "type": "awsElasticBlockStore"}
+      ]
+    }
+  ],
+  "scheduling": [
+    {"pod": "default/web-kata-ok", "node": "node-kata-1", "timestamp": "2026-12-04T08:00:00+08:00", "reason": "Scheduled"},
+    {"pod": "default/web-misplaced", "node": "node-runc-4", "timestamp": "2026-12-04T09:10:00+08:00", "reason": "Scheduled"},
+    {"pod": "default/cache-rollback", "node": "node-kata-2", "timestamp": "2026-12-04T07:30:00+08:00", "reason": "Scheduled"},
+    {"pod": "default/flex-stuck", "node": "node-runc-4", "timestamp": "2026-12-04T09:20:00+08:00", "reason": "Scheduled"},
+    {"pod": "default/legacy-api", "node": "node-partial-3", "timestamp": "2026-12-04T06:00:00+08:00", "reason": "Scheduled"},
+    {"pod": "default/block-db", "node": "node-kata-1", "timestamp": "2026-12-04T06:30:00+08:00", "reason": "Scheduled"},
+    {"pod": "default/rolling-job", "node": "node-partial-3", "timestamp": "2026-12-04T09:40:00+08:00", "reason": "Scheduled"},
+    {"pod": "default/gpu-taint", "node": "node-dedicated-6", "timestamp": "2026-12-04T08:30:00+08:00", "reason": "Scheduled"},
+    {"pod": "default/old-ebs", "node": "node-runc-4", "timestamp": "2026-12-04T05:00:00+08:00", "reason": "Scheduled"}
+  ],
+  "events": [
+    {"timestamp": "2026-12-04T08:01:00+08:00", "type": "Normal", "reason": "Started", "message": "Started container web", "pod": "default/web-kata-ok", "node": "node-kata-1"},
+    {"timestamp": "2026-12-04T09:11:00+08:00", "type": "Warning", "reason": "FailedCreatePodSandBox", "message": "Failed to create pod sandbox: runtime handler \"kata-qemu\" not found on node node-runc-4", "pod": "default/web-misplaced", "node": "node-runc-4", "count": 3},
+    {"timestamp": "2026-12-04T09:12:00+08:00", "type": "Warning", "reason": "FailedCreatePodSandBox", "message": "createPodSandbox failed: no handler for runtimeclass kata-qemu", "pod": "default/web-misplaced", "node": "node-runc-4", "count": 2},
+    {"timestamp": "2026-12-04T07:31:00+08:00", "type": "Warning", "reason": "FailedCreatePodSandBox", "message": "kata-qemu: failed to start VM: open /dev/kvm: permission denied", "pod": "default/cache-rollback", "node": "node-kata-2", "count": 5},
+    {"timestamp": "2026-12-04T07:33:00+08:00", "type": "Warning", "reason": "FailedCreatePodSandBox", "message": "qemu-system-x86_64: cannot access /dev/kvm: Operation not permitted", "pod": "default/cache-rollback", "node": "node-kata-2", "count": 4},
+    {"timestamp": "2026-12-04T07:35:00+08:00", "type": "Warning", "reason": "FailedStartPod", "message": "sandbox create failed after retries: kata runtime returned error", "pod": "default/cache-rollback", "node": "node-kata-2", "count": 1},
+    {"timestamp": "2026-12-04T09:21:00+08:00", "type": "Warning", "reason": "FailedMount", "message": "MountVolume.SetUp failed for volume \"plugin-volume\": flexVolume driver not supported by runtime", "pod": "default/flex-stuck", "node": "node-runc-4", "count": 2},
+    {"timestamp": "2026-12-04T08:31:00+08:00", "type": "Normal", "reason": "Scheduled", "message": "Successfully assigned default/gpu-taint to node-dedicated-6", "pod": "default/gpu-taint", "node": "node-dedicated-6"}
+  ]
+}
